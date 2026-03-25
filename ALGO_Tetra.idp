@@ -1,0 +1,937 @@
+/*include "Macros/LUsolver.idp"
+include "Macros/MortarInt3D.idp"*/
+
+macro EdgeIntersect(i1, k1, i2, k2, intersecction)
+{
+    if(abs(i1-i2)<1.e-15){
+        real factor = i1/(i1-i2);
+        intersecction = k1 + factor*(k2-k1);
+    }else{
+        intersecction = (i1*k2-k1*i2)/(i1-i2);
+    }
+}
+//
+
+macro FaceIntersect(c0,c1,c2,i0,i1,i2,j0,j1,j2, intersecction)
+{
+    real divisor = (i1-i0)*(j2-j0) - (i2-i0)*(j1-j0);
+    if(divisor == 0){
+        real Adj0 = i1*j2 - i2*j1;
+        real Adj1 = i2*j0 - i0*j2;
+        real Adj2 = i0*j1 - i1*j0;
+        intersecction = (c0*Adj0 + c1*Adj1 + c2*Adj2) / (Adj0 + Adj1 + Adj2);
+    }else{
+        real num1 = j0 * (i2-i0) - i0 * (j2-j0);
+        real num2 = i0 * (j1-j0) - j0 * (i1-i0);
+        intersecction = c0 + (c1-c0) * num1 / divisor + (c2-c0) * num2 / divisor;
+    }
+}
+//
+macro FaceIntersectdebugg(c0,c1,c2,i0,i1,i2,j0,j1,j2, intersecction)
+{
+    real divisor = (i1-i0)*(j2-j0) - (i2-i0)*(j1-j0);
+    cout<<endl<<"divisor = "<<divisor<<" c0,c1,c2: "<<c0<<","<<c1<<","<<c2<<endl;
+    if(divisor == 0){
+        real Adj0 = i1*j2 - i2*j1;
+        real Adj1 = i2*j0 - i0*j2;
+        real Adj2 = i0*j1 - i1*j0;
+        intersecction = (c0*Adj0 + c1*Adj1 + c2*Adj2) / (Adj0 + Adj1 + Adj2);
+    }else{
+        real Adj0 = i1*j2 - i2*j1;
+        real Adj1 = i2*j0 - i0*j2;
+        real Adj2 = i0*j1 - i1*j0;
+        intersecction = (c0*Adj0 + c1*Adj1 + c2*Adj2) / (Adj0 + Adj1 + Adj2);
+        cout<<"Intersection"<<intersecction<<endl;
+
+        real num1 = j0 * (i2-i0) - i0 * (j2-j0);
+        real num2 = i0 * (j1-j0) - j0 * (i1-i0);
+        cout<<"num1: "<<num1<<"num2: "<<num2<<endl;
+        intersecction = c0 + (c1-c0) * num1 / divisor + (c2-c0) * num2 / divisor;
+        cout<<"Intersection"<<intersecction<<endl;
+    }
+    /*real Adj0 = i1*j2 - i2*j1;
+    real Adj1 = i2*j0 - i0*j2;
+    real Adj2 = i0*j1 - i1*j0;
+    if((Adj0+Adj1+Adj2)==0){
+        intersecction = 0;
+    }else{
+        intersecction = (c0*Adj0 + c1*Adj1 + c2*Adj2) / (Adj0 + Adj1 + Adj2);
+    }*/
+}
+//
+macro Parents(face,plane,S1,Jmap,parent1,parent2);
+{
+    int numlist = 0;
+    for(int i=0; i<6; i++) if(S1(plane,i)) numlist++;
+    int[int] listints(numlist);
+    int index=0;
+    for(int i=0; i<6; i++) if(S1(plane,i)){ listints(index) = i; index++;}
+    for(int p1=0; p1<numlist-1; p1++){
+        for(int p2=p1+1; p2<numlist; p2++){
+            if(Jmap(listints(p1),listints(p2))==face){
+                parent1 = listints(p1);
+                parent2 = listints(p2);
+            }
+        }
+    }
+}
+//
+
+macro RemoveDoubles3D( Points, PFaces, tol)
+{
+    real eps=tol; /*tolerance for equal points */
+    if(eps<1.e-15) eps = 1.e-15;
+    int nPoints = Points.m;
+    if(nPoints){
+        /* Remove doubles */
+        int numSingles=0;
+        real[int,int] Copy(3,nPoints);
+        int[int,int] CopyFaces(8,nPoints);
+        for(int i=0; i<nPoints; i++){
+            int new = 1;
+            for(int j=0; j<numSingles; j++){
+                real normP = 0;
+                for(int k=0; k<3; k++) normP += (Points(k,i)-Copy(k,j))^2;
+                normP=sqrt(normP);
+                if(normP<eps){
+                    new=0;
+                    for(int k=0; k<8; k++) if(PFaces(k,i)) CopyFaces(k,j)=1;
+                    break;
+                }
+            }
+            if(new){
+                Copy(:,numSingles) = Points(:,i);
+                CopyFaces(:,numSingles) = PFaces(:,i);
+                numSingles++;
+            }
+        }
+        Points.resize(3,numSingles);
+        PFaces.resize(8,numSingles);
+        for(int i=0; i<numSingles; i++){
+            Points(:,i) = Copy(:,i);
+            PFaces(:,i) = CopyFaces(:,i);
+        }
+    }
+}
+//
+macro SortPoints(Points)
+{
+    int nPoints = Points.m;
+
+    /* ---- Centroide ---- */
+    real[int] Center(3);
+    Center = 0;
+    for(int i=0; i<nPoints; i++)
+        Center += Points(:,i);
+    Center /= nPoints;
+
+    /* ---- Base local ---- */
+    real[int] e1(3), e2(3), normal(3);
+
+    for(int i=0;i<3;i++){
+        e1[i] = Points(i,0) - Center[i];
+        e2[i] = Points(i,1) - Center[i];
+    }
+
+    /* normal = e1 x e2 */
+    normal[0] = e1[1]*e2[2] - e1[2]*e2[1];
+    normal[1] = e1[2]*e2[0] - e1[0]*e2[2];
+    normal[2] = e1[0]*e2[1] - e1[1]*e2[0];
+
+    /* ---- ángulos ---- */
+    real[int] argument(nPoints);
+
+    for(int i=0; i<nPoints; i++){
+        real X=0, Y=0;
+
+        for(int k=0;k<3;k++){
+            real d = Points(k,i) - Center[k];
+            X += d*e1[k];
+            Y += d*e2[k];
+        }
+
+        argument[i] = atan2(Y,X);
+    }
+
+    /* ---- ordenación tipo selección ---- */
+    real[int,int] CopyPoints = Points;
+
+    for(int i=0; i<nPoints; i++){
+        int index = argument.imin;
+        Points(:,i) = CopyPoints(:,index);
+        argument[index] = 1e100;
+    }
+}//
+
+/*
+macro SortPoints(Points)
+{
+    int nPoints = Points.m;
+    real[int] Center(3);
+    for(int i=0; i<nPoints; i++) Center += Points(:,i);
+    Center /= nPoints;
+    real[int,int] Change(4,4);
+    Change = 0;
+    Change(3,3) = 1;
+    for(int i=0; i<3; i++){
+        Change(i,0) = Points(i,0) - Center(i);
+        Change(i,1) = Points(i,1) - Center(i);
+        Change(i,3) = Center(i);
+    }
+    Change(0,2) = Change(1,0)*Change(2,1) - Change(2,0)*Change(1,1);
+    Change(1,2) = Change(2,0)*Change(0,1) - Change(0,0)*Change(2,1);
+    Change(2,2) = Change(0,0)*Change(1,1) - Change(1,0)*Change(0,1);
+    real[int,int] Copy(4,nPoints);
+    Copy(3,:) = 1;
+    for(int i=0; i<3; i++) Copy(i,:) = Points(i,:);
+    int[int] indChange(0);
+    LUdescomp(Change,indChange);
+    real[int] b(4);
+    for(int i=0; i<nPoints; i++){
+        b = Copy(:,i);
+        LUsolve(Change, indChange, b);
+        Copy(:,i) = b;
+    }
+    real[int] argument(nPoints);
+    for(int i=0; i<nPoints; i++){
+        real module = sqrt(Copy(0,i)^2 + Copy(1,i)^2);
+        if(module>0){
+            if(Copy(1,i)>0){
+                argument(i) = acos(Copy(0,i)/module);
+            } else{
+                argument(i) = -acos(Copy(0,i)/module);
+            }
+        } else{
+            argument(i) = 0;
+        }
+    }
+    real[int,int] CopyPoints = Points;
+    for(int i=0; i<nPoints; i++){
+        int index = argument.imin;
+        Points(:,i) = CopyPoints(:,index);
+        argument(index) = 100;
+    }
+}
+//
+*/
+
+macro MortarIntPoly(Points, PFaces, M, X, Y, tipo)
+{
+    int[int] indX(0), indY(0);
+    int numPoints = Points.m;
+    real[int,int] XInt(4,4), YInt(4,4);
+    /*for(int i=0; i<3; i++){
+        XInt(i,:) = X(i,:);
+        YInt(i,:) = Y(i,:);
+    }
+    XInt(3,:) = 1;
+    YInt(3,:) = 1;
+    LUdescomp(XInt, indX);
+    LUdescomp(YInt, indY);*/
+    Inverse4x4(X, XInt);
+    Inverse4x4(Y, YInt);
+    /* Construction of the tetrahedra */
+    real[int] Center(3); Center=0;
+    for(int i=0; i<numPoints; i++) Center += Points(:,i);
+    Center /= numPoints;
+    real[int,int] Tetrahedron(3,4);
+    Tetrahedron(:,0) = Center;
+    for(int face=0; face<8; face++){
+        int nPFace = PFaces(face,:).sum;
+        if(nPFace==3){
+            int index = 1;
+            for(int i=0; i<numPoints; i++){
+                if(PFaces(face,i)){
+                    Tetrahedron(0:2,index) = Points(:,i);
+                    index++;
+                }
+            }
+            MortarInt3D( XInt, YInt, Tetrahedron, M, tipo, indX, indY, 1);
+        }else if(nPFace>3){
+            real[int,int] PointsFace(3,nPFace);
+            int index = 0;
+            for(int i=0; i<numPoints; i++){
+                if(PFaces(face,i)){
+                    PointsFace(:,index) = Points(:,i);
+                    index++;
+                }
+            }
+            SortPoints(PointsFace);
+            Tetrahedron(0:2,1) = PointsFace(:,0);
+            for(int i=0; i<nPFace-2; i++){
+                Tetrahedron(0:2,2) = PointsFace(:,i+1);
+                Tetrahedron(0:2,3) = PointsFace(:,i+2);
+                MortarInt3D( XInt, YInt, Tetrahedron, M, tipo, indX, indY, 1);
+            }
+        }
+    }
+}
+//
+
+macro TetraIntersect(X,Y,noempty,tol)
+{
+    noempty = 0;
+    /*real[int,int] A(3,3);
+    for(int i=0; i<3; i++){
+        A(i,0) = Y(i,1) - Y(i,0);
+        A(i,1) = Y(i,2) - Y(i,0);
+        A(i,2) = Y(i,3) - Y(i,0);
+    }
+        /* Step 1: Change coorninates */
+    /*real[int,int] Xnew = X;
+    real[int,int] Ainv = A;
+    int[int] indA(0);
+    LUdescomp(Ainv, indA);
+    real[int] b(3);
+    /*  for(int i=0; i<4 ; i++) Xnew(0:2,i) -= Y(0:2,0);
+        for(int i=0; i<4 ; i++) LUsolve(Ainv, indA, Xnew(0:2,i));*/
+    /*for(int i=0; i<4 ; i++){
+        for(int j=0; j<3;j++) b(j) = Xnew(j,i) - Y(j,0);
+        LUsolve(Ainv, indA, b);
+        for(int j=0; j<3;j++) Xnew(j,i) = b(j);
+    }*/
+    /* Matriz 3x3 */
+    real A00 = Y(0,1)-Y(0,0);  real A01 = Y(0,2)-Y(0,0);  real A02 = Y(0,3)-Y(0,0);
+    real A10 = Y(1,1)-Y(1,0);  real A11 = Y(1,2)-Y(1,0);  real A12 = Y(1,3)-Y(1,0);
+    real A20 = Y(2,1)-Y(2,0);  real A21 = Y(2,2)-Y(2,0);  real A22 = Y(2,3)-Y(2,0);
+
+    real detA = A00*(A11*A22-A12*A21) - A01*(A10*A22-A12*A20) + A02*(A10*A21-A11*A20);
+
+    real iA00 =  (A11*A22 - A12*A21)/detA;
+    real iA01 = -(A01*A22 - A02*A21)/detA;
+    real iA02 =  (A01*A12 - A02*A11)/detA;
+
+    real iA10 = -(A10*A22 - A12*A20)/detA;
+    real iA11 =  (A00*A22 - A02*A20)/detA;
+    real iA12 = -(A00*A12 - A02*A10)/detA;
+
+    real iA20 =  (A10*A21 - A11*A20)/detA;
+    real iA21 = -(A00*A21 - A01*A20)/detA;
+    real iA22 =  (A00*A11 - A01*A10)/detA;
+
+    real[int,int] p(4,4);
+    for(int i=0;i<4;i++){
+        real x0 = X(0,i) - Y(0,0);
+        real x1 = X(1,i) - Y(1,0);
+        real x2 = X(2,i) - Y(2,0);
+
+        p(1,i) = iA00*x0 + iA01*x1 + iA02*x2;
+        p(2,i) = iA10*x0 + iA11*x1 + iA12*x2;
+        p(3,i) = iA20*x0 + iA21*x1 + iA22*x2;
+        p(0,i) = 1-p(1,i)-p(2,i)-p(3,i);
+    }
+
+    /*p(1,:) = Xnew(0,:);
+    p(2,:) = Xnew(1,:);
+    p(3,:) = Xnew(2,:);
+    for(int i=0; i<4; i++){
+        p(0,i) = 1-Xnew(0,i)-Xnew(1,i)-Xnew(2,i);
+    }*/
+    int[int,int] sp(4,4);
+    for[i,j,aij : sp] aij = p(i,j) >=  -tol;
+    int[int] sumsigns(4);
+    for(int i=0; i<4; i++) sumsigns(i) = sp(i,0) + sp(i,1) + sp(i,2) + sp(i,3);
+    /* Check if a coordinate is negative in all vertices */
+    if(!sumsigns(0) || !sumsigns(1) || !sumsigns(2) || !sumsigns(3)){
+        noempty = 0;
+    } else{
+        int[int,int] sQ(4,24); sQ=0;
+        /* relations between faces edges and vertex */
+        int[int,int] jmap=[[2,1,1,0,0,0],[3,3,2,3,2,1]];/* vertex that a edge conects*/
+        int[int,int] cmap=[[0,0,0,1,1,2],[1,2,3,2,3,3]];/* faces that shares the edge */
+        int[int,int] Imap=[[-1,0,1,2],[0,-1,3,4],[1,3,-1,5],[2,4,5,-1]];/*edge that two faces share*/
+        int[int,int] Jmap=[[-1,0,0,1,1,-1],    [-1,-1,0,2,-1,2],
+                           [-1,-1,-1,-1,3,3],  [-1,-1,-1,-1,1,2],
+                           [-1,-1,-1,-1,-1,3], [-1,-1,-1,-1,-1,-1]]; /* face that contains both edges */
+        int[int,int] Adj(6,6);/* bool if two edges share a face */
+        for[i,j,aij : Adj] aij = Jmap(i,j) > -1;
+        int[int,int] Kmap = [[1,0,0,0],[2,2,1,1],[3,3,3,2]]; /* faces which contains the vertex */
+        /* Vertices of X inside Y */
+        for(int i=0; i<4; i++){
+            if(sp(0,i)&&sp(1,i)&&sp(2,i)&&sp(3,i)){
+                noempty = 1;
+                break;
+            }
+        }
+        if(!noempty){
+            /* edges of X faces of Y */
+            int[int,int] S1(4,6);
+            S1 = 0;
+            for(int i=0; i<4; i++){
+                for(int j=0; j<6; j++){
+                    int j1 = jmap(0,j);
+                    int j2 = jmap(1,j);
+                    if(sp(i,j1)!=sp(i,j2)) S1(i,j) = 1;
+                }
+            }
+            for(int j=0; j<6; j++){
+                int j1 = jmap(0,j);
+                int j2 = jmap(1,j);
+                int[int,int] flagQ(4,4); flagQ=0;
+                bool flagSLP = S1(:,j).sum>2;
+                for(int i=0; i<4; i++){
+                    if(S1(i,j)){
+                        sQ(i,4*j+i) = 1;
+                        for(int k=0; k<4; k++){
+                            if(k!=i){
+                                if (!S1(k,j)){
+                                    sQ(k,4*j+i) = sp(k,j1);
+                                    flagQ(i,k) = 1;
+                                } else if(flagQ(k,i)){
+                                    sQ(k,4*j+i) = (sQ(i,4*j+k)+sp(i,j1)+sp(k,j2)) % 2;
+                                    flagQ(i,k)=1;
+                                } else if(!flagQ(i,k)){
+                                    real aux=0;
+                                    EdgeIntersect(p(i,j1), p(k,j1),p(i,j2),p(k,j2),aux);
+                                    sQ(k,4*j+i) = aux>=-tol;
+                                    flagQ(i,k) = 1;
+                                }
+                            }
+                        }
+                        if(sQ(0,4*j+i) && sQ(1,4*j+i) && sQ(2,4*j+i) && sQ(3,4*j+i)){
+                            noempty = 1;
+                            break;
+                        }
+                        /*Straight line principle (Optional)*/
+                        if(flagSLP){
+                            int[int] diff1(3), diff2(3);
+                            diff1 = 0; diff2 = 0;
+                            int indexkk = 0;
+                            for(int kk = 0; kk<4; kk++){
+                                if(kk!=i){
+                                    diff1(indexkk) = (sQ(kk,4*j+i) + sp(kk,j1)) %2;
+                                    diff2(indexkk) = (sQ(kk,4*j+i) + sp(kk,j2)) %2;
+                                    indexkk++;
+                                }
+                            }
+                            if( diff1.sum == 1){
+                                indexkk=0;
+                                int indkk = -1;
+                                for(int kk=0; kk<4; kk++){
+                                    if(kk!=i){
+                                        if(diff1(indexkk)){
+                                            indkk = kk;
+                                            break;
+                                        }else{
+                                            indexkk++;
+                                        }
+                                    }
+                                }
+                                for(int kk=0; kk<4; kk++){
+                                    if(kk!=i && kk!=indkk){
+                                        sQ(kk,4*j+indkk) = sQ(kk,4*j+i);
+                                        flagQ(indkk,kk)=1;
+                                    }
+                                }
+                            }else if(diff2.sum == 1){
+                                indexkk=0;
+                                int indkk = -1;
+                                for(int kk=0; kk<4; kk++){
+                                    if(kk!=i){
+                                        if(diff2(indexkk)){
+                                            indkk = kk;
+                                            break;
+                                        }else{
+                                            indexkk++;
+                                        }
+                                    }
+                                }
+                                for(int kk=0; kk<4; kk++){
+                                    if(kk!=i && kk!=indkk){
+                                        sQ(kk,4*j+indkk) = sQ(kk,4*j+i);
+                                        flagQ(indkk,kk)=1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if(!noempty){
+                /* Faces of X and edges of Y */
+                int[int,int] S2(6,4); S2=0;
+                int numplane = 0;
+                for(int i=0; i<4; i++) if(S1(i,:).sum>0) numplane++;
+                int[int] indplane(numplane);
+                int index = 0;
+                for(int i=0; i<4; i++) if(S1(i,:).sum>0){
+                    indplane(index)=i;
+                    index++;
+                }
+                for(int i1=0; i1<numplane-1; i1++){
+                    int plane = indplane(i1);
+                    int numint = S1(plane,:).sum;
+                    int[int] indint(numint);
+                    index = 0;
+                    for(int i=0; i<6; i++) if(S1(plane,i)){
+                        indint(index) = i;
+                        index++;
+                    }
+                    for(int j=0; j<numint-1; j++){
+                        int jj = indint(j);
+                        int numintk=0;
+                        for(int i=0; i<numint; i++) if(Adj(jj,indint(i))) numintk++;
+                        int[int] indintk(numintk);
+                        index=0;
+                        for(int i=0; i<numint; i++) if(Adj(jj,indint(i))){
+                            indintk(index) = indint(i);
+                            index++;
+                        }
+                        for(int k=0; k<numintk; k++){
+                            int kk = indintk(k);
+                            int face = Jmap(jj,kk);
+                            for(int i2=i1+1; i2<numplane; i2++){
+                                int coord = indplane(i2);
+                                int edge = Imap(plane,coord);
+                                if(sQ(coord,4*jj+plane)!=sQ(coord,4*kk+plane)){
+                                    S2(edge,face) = 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                /* Convexity optional section */
+
+                /* Signs of intersections */
+                int[int,int] sR(4,24); sR=0; /*(4,6,4)*/
+                int[int,int] flagR(4,24); flagR=0;
+                int numface = 0;
+                for(int i=0; i<4; i++) if(S2(:,i).sum>0) numface++;
+                int[int] indface(numface);
+                index = 0;
+                for(int i=0; i<4; i++) if(S2(:,i).sum>0) {indface(index)=i; index++;}
+                for(int f=0; f<numface; f++){
+                    int face = indface(f);
+                    int numedge = 0;
+                    for(int i=0; i<6; i++) if(S2(i,face)) numedge++;
+                    int[int] indedge(numedge);
+                    index = 0;
+                    for(int i=0; i<6; i++) if(S2(i,face)) {indedge(index)=i; index++;}
+                    for(int e=0; e<numedge; e++){
+                        int edge = indedge(e);
+                        int i1 = cmap(0,edge);
+                        int i2 = cmap(1,edge);
+                        sR(i1,4*edge+face) = 1;
+                        sR(i2,4*edge+face) = 1;
+                        int numcoord = 0;
+                        for(int i=0; i<4; i++) if(i1!=i && i2!=i) numcoord++;
+                        int[int] indcoord(numcoord);
+                        index = 0;
+                        for(int i=0; i<4; i++) if(i1!=i && i2!=i){ indcoord(index)=i; index++;}
+                        for(int c=0; c<numcoord; c++){
+                            int coord = indcoord(c);
+                            int k1 = Imap(i1,coord);
+                            int k2 = Imap(i2,coord);
+                            if(!S2(k1,face)){
+                                int parent, aux;
+                                Parents(face,i1,S1,Jmap,parent,aux);
+                                sR(coord,4*edge+face) = sQ(coord,4*parent+i1);
+                            }else if(!S2(k2,face)){
+                                int parent, aux;
+                                Parents(face,i2,S1,Jmap,parent,aux);
+                                sR(coord,4*edge+face) = sQ(coord,4*parent+i2);
+                            }else if(flagR(i2,4*k1+face)){
+                                int parent1,parent2;
+                                Parents(face,i1,S1,Jmap,parent1,parent2);
+                                sR(coord,4*edge+face) = (sR(i2,4*k1+face) + sQ(coord,4*parent1+i1) + sQ(i2,4*parent2+i1))%2;
+                            }else if(flagR(i1,4*k2+face)){
+                                int parent1, parent2;
+                                Parents(face,i2,S1,Jmap,parent1,parent2);
+                                sR(coord,4*edge+face) = (sR(i1,4*k2+face) + sQ(coord,4*parent1+i2) + sQ(i1,4*parent2+i2))%2;
+                            }else{
+                                real r=0;
+                                FaceIntersect(p(coord,Kmap(0,face)), p(coord,Kmap(1,face)), p(coord,Kmap(2,face)),
+                                              p(i1,Kmap(0,face)), p(i1,Kmap(1,face)), p(i1,Kmap(2,face)),
+                                              p(i2,Kmap(0,face)), p(i2,Kmap(1,face)), p(i2,Kmap(2,face)),r);
+                                sR(coord,4*edge+face) = r>=-tol;
+                                flagR(coord,4*edge+face) = 1;
+                            }
+                        }
+                        if(sR(0,4*edge+face) && sR(1,4*edge+face) && sR(2,4*edge+face) && sR(3,4*edge+face)){
+                            noempty = 1;
+                            break;
+                        }
+                    }
+                }
+                if(!noempty){
+                    /* Vertices of Y inside X */
+                    int[int] Emap = [5, 0];
+                    int[int,int] Vmap = [[0,2],[1,3]];
+                    for(int e=0; e<2; e++){
+                        int edge = Emap(e);
+                        int numindj = 0;
+                        for(int i=0; i<4; i++) if(S2(edge,i)) numindj++;
+                        int[int] indj(numindj);
+                        index = 0;
+                        for(int i=0; i<4; i++) if(S2(edge,i)){ indj(index)=i; index++;}
+                        if(numindj){
+                            for(int v=0; v<2; v++){
+                                int ver = Vmap(v,e);
+                                int coor = Vmap((v+1)%2,e);
+                                if(sR(coor,4*edge+indj(0))!=sR(coor,4*edge+indj(1))){
+                                    noempty = 1;
+                                    break;
+                                }
+                            }
+                        } 
+                    }
+                }
+            }
+        }
+    }
+}
+//
+
+macro ALGOTetra(X,Y,M,n,noempty,tol)
+{
+    n.resize(4); n=0;
+    noempty = 0;
+    
+    real[int,int] A(3,3);
+    for(int i=0; i<3; i++){
+        A(i,0) = Y(i,1) - Y(i,0);
+        A(i,1) = Y(i,2) - Y(i,0);
+        A(i,2) = Y(i,3) - Y(i,0);
+    }
+        /* Step 1: Change coorninates */
+    /*real[int,int] Xnew = X;
+    real[int,int] Ainv = A;
+    int[int] indA(0);
+    LUdescomp(Ainv, indA);
+    real[int] b(3);
+    /*  for(int i=0; i<4 ; i++) Xnew(0:2,i) -= Y(0:2,0);
+        for(int i=0; i<4 ; i++) LUsolve(Ainv, indA, Xnew(0:2,i));*/
+    /*for(int i=0; i<4 ; i++){
+        for(int j=0; j<3;j++) b(j) = Xnew(j,i) - Y(j,0);
+        LUsolve(Ainv, indA, b);
+        for(int j=0; j<3;j++) Xnew(j,i) = b(j);
+    }
+    real[int,int] p(4,4);
+    p(1,:) = Xnew(0,:);
+    p(2,:) = Xnew(1,:);
+    p(3,:) = Xnew(2,:);
+    for(int i=0; i<4; i++){
+        p(0,i) = 1-Xnew(0,i)-Xnew(1,i)-Xnew(2,i);
+    }*/
+    /* Matriz 3x3 */
+    real detA = A(0,0)*(A(1,1)*A(2,2)-A(1,2)*A(2,1)) - A(0,1)*(A(1,0)*A(2,2)-A(1,2)*A(2,0)) + A(0,2)*(A(1,0)*A(2,1)-A(1,1)*A(2,0));
+    real iA00 =  (A(1,1)*A(2,2) - A(1,2)*A(2,1))/detA;
+    real iA01 = -(A(0,1)*A(2,2) - A(0,2)*A(2,1))/detA;
+    real iA02 =  (A(0,1)*A(1,2) - A(0,2)*A(1,1))/detA;
+    real iA10 = -(A(1,0)*A(2,2) - A(1,2)*A(2,0))/detA;
+    real iA11 =  (A(0,0)*A(2,2) - A(0,2)*A(2,0))/detA;
+    real iA12 = -(A(0,0)*A(1,2) - A(0,2)*A(1,0))/detA;
+    real iA20 =  (A(1,0)*A(2,1) - A(1,1)*A(2,0))/detA;
+    real iA21 = -(A(0,0)*A(2,1) - A(0,1)*A(2,0))/detA;
+    real iA22 =  (A(0,0)*A(1,1) - A(0,1)*A(1,0))/detA;
+    real[int,int] p(4,4);
+    for(int i=0;i<4;i++){
+        real x0 = X(0,i) - Y(0,0);
+        real x1 = X(1,i) - Y(1,0);
+        real x2 = X(2,i) - Y(2,0);
+        p(1,i) = iA00*x0 + iA01*x1 + iA02*x2;
+        p(2,i) = iA10*x0 + iA11*x1 + iA12*x2;
+        p(3,i) = iA20*x0 + iA21*x1 + iA22*x2;
+        p(0,i) = 1-p(1,i)-p(2,i)-p(3,i);
+    }
+    int[int,int] sp(4,4);
+    for[i,j,aij : sp] aij = p(i,j) >= -tol;
+    int[int] sumsigns(4);
+    for(int i=0; i<4; i++) sumsigns(i) = sp(i,0) + sp(i,1) + sp(i,2) + sp(i,3);
+    /* Check if a coordinate is negative in all vertices */
+    if(!sumsigns(0) || !sumsigns(1) || !sumsigns(2) || !sumsigns(3)){
+        noempty = 0;
+        M=0;
+        n = 0;
+    } else{
+        int[int] indP(56); indP=0;
+        real[int,int] Q(4,24); Q=0;
+        int[int,int] sQ(4,24); sQ=0;
+        /* relations between faces edges and vertex */
+        int[int,int] jmap=[[2,1,1,0,0,0],[3,3,2,3,2,1]];/* vertex that a edge conects*/
+        int[int,int] cmap=[[0,0,0,1,1,2],[1,2,3,2,3,3]];/* faces that shares the edge */
+        int[int,int] Imap=[[-1,0,1,2],[0,-1,3,4],[1,3,-1,5],[2,4,5,-1]];/*edge that two faces share*/
+        int[int,int] Jmap=[[-1,0,0,1,1,-1],    [-1,-1,0,2,-1,2],
+                           [-1,-1,-1,-1,3,3],  [-1,-1,-1,-1,1,2],
+                           [-1,-1,-1,-1,-1,3], [-1,-1,-1,-1,-1,-1]]; /* face that contains both edges */
+        int[int,int] Adj(6,6);/* bool if two edges share a face */
+        for[i,j,aij : Adj] aij = Jmap(i,j) > -1;
+        int[int,int] Kmap = [[1,0,0,0],[2,2,1,1],[3,3,3,2]]; /* faces which contains the vertex */
+        /* Vertices of X inside Y */
+        for(int i=0; i<4; i++){
+            if(sp(0,i)&&sp(1,i)&&sp(2,i)&&sp(3,i)){
+                indP(i) = 1;
+            }
+        }
+        /* edges of X faces of Y */
+        int[int,int] S1(4,6);
+        S1 = 0;
+        for(int i=0; i<4; i++){
+            for(int j=0; j<6; j++){
+                int j1 = jmap(0,j);
+                int j2 = jmap(1,j);
+                if(sp(i,j1)!=sp(i,j2)) S1(i,j) = 1;
+            }
+        }
+        for(int j=0; j<6; j++){
+            int j1 = jmap(0,j);
+            int j2 = jmap(1,j);
+            int[int,int] flagQ(4,4); flagQ=0;
+            bool flagSLP = S1(:,j).sum>2;
+            for(int i=0; i<4; i++){
+                if(S1(i,j)){
+                    sQ(i,4*j+i) = 1;
+                    for(int k=0; k<4; k++){
+                        if(k!=i){
+                            if (!S1(k,j)){
+                                sQ(k,4*j+i) = sp(k,j1);
+                                flagQ(i,k) = 1;
+                            } else if(flagQ(k,i)){
+                                sQ(k,4*j+i) = (sQ(i,4*j+k)+sp(i,j1)+sp(k,j2)) % 2;
+                                flagQ(i,k)=1;
+                            } else if(!flagQ(i,k)){
+                                real aux=0;
+                                EdgeIntersect(p(i,j1), p(k,j1),p(i,j2),p(k,j2),aux);
+                                Q(k,4*j+i) = aux;
+                                sQ(k,4*j+i) = aux>=-tol;
+                                flagQ(i,k) = 1;
+                            }
+                        }
+                    }
+                    if(sQ(0,4*j+i) && sQ(1,4*j+i) && sQ(2,4*j+i) && sQ(3,4*j+i)){
+                        for(int k=1; k<4; k++){
+                            if(k!=i){
+                                if(Q(k,4*j+i)==0){
+                                    real aux=0;
+                                    EdgeIntersect(p(i,j1), p(k,j1),p(i,j2),p(k,j2),aux);
+                                    Q(k,4*j+i) = aux;
+                                }
+                            }
+                        }
+                        indP(4+4*j+i) = 1;
+                    }
+                    /*Straight line principle (Optional)*/
+                    if(flagSLP){
+                        int[int] diff1(3), diff2(3);
+                        diff1 = 0; diff2 = 0;
+                        int indexkk = 0;
+                        for(int kk = 0; kk<4; kk++){
+                            if(kk!=i){
+                                diff1(indexkk) = (sQ(kk,4*j+i) + sp(kk,j1)) %2;
+                                diff2(indexkk) = (sQ(kk,4*j+i) + sp(kk,j2)) %2;
+                                indexkk++;
+                            }
+                        }
+                        if( diff1.sum == 1){
+                            indexkk=0;
+                            int indkk = -1;
+                            for(int kk=0; kk<4; kk++){
+                                if(kk!=i){
+                                    if(diff1(indexkk)){
+                                        indkk = kk;
+                                        break;
+                                    }else{
+                                        indexkk++;
+                                    }
+                                }
+                            }
+                            for(int kk=0; kk<4; kk++){
+                                if(kk!=i && kk!=indkk){
+                                    sQ(kk,4*j+indkk) = sQ(kk,4*j+i);
+                                    flagQ(indkk,kk)=1;
+                                }
+                            }
+                        }else if(diff2.sum == 1){
+                            indexkk=0;
+                            int indkk = -1;
+                            for(int kk=0; kk<4; kk++){
+                                if(kk!=i){
+                                    if(diff2(indexkk)){
+                                        indkk = kk;
+                                        break;
+                                    }else{
+                                        indexkk++;
+                                    }
+                                }
+                            }
+                            for(int kk=0; kk<4; kk++){
+                                if(kk!=i && kk!=indkk){
+                                    sQ(kk,4*j+indkk) = sQ(kk,4*j+i);
+                                    flagQ(indkk,kk)=1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        /* Faces of X and edges of Y */
+        int[int,int] S2(6,4); S2=0;
+        int[int,int] EFmap=[[0,0,1,2],
+                            [1,3,3,4],
+                            [2,4,5,5]];
+        for(int edge=0; edge<6; edge++){
+            int fy1 = cmap(0,edge);
+            int fy2 = cmap(1,edge);
+            for(int face=0; face<4; face++){
+                for(int i=0; i<3; i++){
+                    int ex1 = EFmap(i,face);
+                    int ex2 = EFmap((i+1)%3,face);
+                    if(S1(fy1,ex1) && S1(fy1,ex2)){
+                        if(sQ(fy2,4*ex1+fy1) != sQ(fy2,4*ex2+fy1)) S2(edge,face)=1;
+                    }else if(S1(fy2,ex1) && S1(fy2,ex2)){
+                        if(sQ(fy1,4*ex1+fy2) != sQ(fy1,4*ex2+fy2)) S2(edge,face)=1;
+                    }
+                }
+            }
+        }
+        /* Convexity optional section */
+
+        /* Signs of intersections */
+        int[int,int] sR(4,24); sR=0; /*(4,6,4)*/
+        real[int,int] R(4,24); R=0;
+        int[int,int] flagR(4,24); flagR=0;
+        int numface = 0;
+        for(int i=0; i<4; i++) if(S2(:,i).sum>0) numface++;
+        int[int] indface(numface);
+        int index = 0;
+        for(int i=0; i<4; i++) if(S2(:,i).sum>0) {indface(index)=i; index++;}
+        for(int f=0; f<numface; f++){
+            int face = indface(f);
+            int numedge = 0;
+            for(int i=0; i<6; i++) if(S2(i,face)) numedge++;
+            int[int] indedge(numedge);
+            index = 0;
+            for(int i=0; i<6; i++) if(S2(i,face)) {indedge(index)=i; index++;}
+            for(int e=0; e<numedge; e++){
+                int edge = indedge(e);
+                int i1 = cmap(0,edge);
+                int i2 = cmap(1,edge);
+                sR(i1,4*edge+face) = 1;
+                sR(i2,4*edge+face) = 1;
+                int[int] indcoord(2);
+                indcoord(0) = jmap(0,edge);
+                indcoord(1) = jmap(1,edge);
+                for(int c=0; c<2; c++){
+                    int coord = indcoord(c);
+                    int k1 = Imap(i1,coord);
+                    int k2 = Imap(i2,coord);
+                    if(!S2(k1,face)){
+                        int parent, aux;
+                        Parents(face,i1,S1,Jmap,parent,aux);
+                        sR(coord,4*edge+face) = sQ(coord,4*parent+i1);
+                    }else if(!S2(k2,face)){
+                        int parent, aux;
+                        Parents(face,i2,S1,Jmap,parent,aux);
+                        sR(coord,4*edge+face) = sQ(coord,4*parent+i2);
+                    }else if(flagR(i2,4*k1+face)){
+                        int parent1,parent2;
+                        Parents(face,i1,S1,Jmap,parent1,parent2);
+                        sR(coord,4*edge+face) = (sR(i2,4*k1+face) + sQ(coord,4*parent1+i1) + sQ(i2,4*parent2+i1))%2;
+                    }else if(flagR(i1,4*k2+face)){
+                        int parent1, parent2;
+                        Parents(face,i2,S1,Jmap,parent1,parent2);
+                        sR(coord,4*edge+face) = (sR(i1,4*k2+face) + sQ(coord,4*parent1+i2) + sQ(i1,4*parent2+i2))%2;
+                    }else{
+                        real r=0;
+                        FaceIntersect(p(coord,Kmap(0,face)), p(coord,Kmap(1,face)), p(coord,Kmap(2,face)),
+                                      p(i1,Kmap(0,face)), p(i1,Kmap(1,face)), p(i1,Kmap(2,face)),
+                                      p(i2,Kmap(0,face)), p(i2,Kmap(1,face)), p(i2,Kmap(2,face)),r);
+                        R(coord,4*edge+face) = r;
+                        sR(coord,4*edge+face) = r>=-tol;
+                        flagR(coord,4*edge+face) = 1;
+                    }
+                }
+                if(sR(0,4*edge+face) && sR(1,4*edge+face) && sR(2,4*edge+face) && sR(3,4*edge+face)){
+                    for(int c=0; c<2; c++){
+                        int coord = indcoord(c);
+                        if(coord && !flagR(coord,4*edge+face)){
+                            real r=0;
+                            FaceIntersect(p(coord,Kmap(0,face)), p(coord,Kmap(1,face)), p(coord,Kmap(2,face)),
+                                          p(i1,Kmap(0,face)), p(i1,Kmap(1,face)), p(i1,Kmap(2,face)),
+                                          p(i2,Kmap(0,face)), p(i2,Kmap(1,face)), p(i2,Kmap(2,face)),r);
+                            R(coord,4*edge+face) = r;
+                        }
+                    }
+                    indP(28+4*edge+face) = 1;
+                }
+            }
+        }
+        /* Vertices of Y inside X */
+        int[int] Emap = [5, 0];
+        int[int,int] Vmap = [[0,2],[1,3]];
+        for(int e=0; e<2; e++){
+            int edge = Emap(e);
+            int numindj = 0;
+            for(int i=0; i<4; i++) if(S2(edge,i)) numindj++;
+            int[int] indj(numindj);
+            index = 0;
+            for(int i=0; i<4; i++) if(S2(edge,i)){ indj(index)=i; index++;}
+            if(numindj){
+                for(int v=0; v<2; v++){
+                    int ver = Vmap(v,e);
+                    int coor = Vmap((v+1)%2,e);
+                    if(sR(coor,4*edge+indj(0))!=sR(coor,4*edge+indj(1))){
+                        indP(52+ver) = 1;
+                    }
+                }
+            }
+            /* Optional section Convexity */
+        }
+        /* adding points and changing reference frame */
+        int numPoints = indP.sum;
+        real[int,int] Points(3,numPoints);
+        int[int,int] PFaces(8,numPoints);
+        PFaces=0;
+        index = 0;
+        for(int i=0; i<4; i++){
+            if(indP(i)){
+                Points(:,index)=X(0:2,i);
+                for(int j=0; j<3; j++) PFaces(Kmap(j,i),index)=1;
+                index++;
+            }
+        }
+        for(int i=0; i<6; i++){
+            for(int j=0; j<4; j++){
+                if(indP(4+4*i+j)){
+                    Points(:,index) = A * Q(1:3,4*i+j);
+                    Points(:,index) += Y(0:2,0);
+                    PFaces(cmap(0,i),index)=1;
+                    PFaces(cmap(1,i),index)=1;
+                    PFaces(4+j,index)=1;
+                    n(j) = 1;
+                    index++;
+                }
+            }
+        }
+        for(int i=0; i<6; i++){
+            for(int j=0; j<4; j++){
+                if(indP(28+4*i+j)){
+                    Points(:,index) = A * R(1:3,4*i+j);
+                    Points(:,index) += Y(0:2,0);
+                    PFaces(4+cmap(0,i),index)=1;
+                    PFaces(4+cmap(1,i),index)=1;
+                    PFaces(j,index) = 1;
+                    n(cmap(0,i)) = 1;
+                    n(cmap(1,i)) = 1;
+                    index++;
+                }
+            }
+        }
+        for(int i=0; i<4; i++){
+            if(indP(52+i)){ 
+                Points(:,index)=Y(0:2,i); 
+                for(int j=0; j<3; j++) PFaces(4+Kmap(j,i),index) = 1;
+                for(int j=0; j<3; j++) n(Kmap(j,i)) = 1;
+                index++;
+            }
+        }
+        if(indP.sum){
+            noempty = 1;
+            RemoveDoubles3D(Points, PFaces, tol);
+            string tipo = "P1P1H1";
+            if(Points.m>3) MortarIntPoly(Points, PFaces, M, X, Y, tipo);
+        }
+    }
+}
+//

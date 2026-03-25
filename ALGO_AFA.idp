@@ -1,0 +1,257 @@
+/* include "Macros/ALGO_Tetra.idp"*/
+ /* ALGO Computes the intersection between two meshes
+         Function returns a proyection matrix M
+         Inputs:
+             real[int,int] Pa,Pb: Points of mesh A and B (stored columnwise)
+             int[int] ActPa,ActPb: Active vertices of meshes A and B (numbering for active elements, -1 for inactive vertices)
+             int nActPa,nActPb: Number of active vertices of submeshes A and B.
+             int[int,int] Ta,Tb: Tetrahedra of mesh A and B(stored one in each row as 4 vertices tags and 4 neigbors tags)
+             int[int] ActEa,ActEb: Active tetrahedra of meshes (1 for active and 0 for inactive)
+             int optA, optB: Initial candidates for intersection (value -1 if no intersection is known)
+             real tol: Tolerance for the >= function (a>=0 if a > -tol)
+         Outputs:
+             matrix M: proyection matrix for the obtained intersection
+ */
+macro ALGO( Pa, Pb, ActPa, ActPb, nActPa, nActPb, Ta, Tb, ActEa, ActEb, M, optA, optB, tol)
+{
+    int Na, Nb, iniA, iniB;
+    iniA = optA;
+    iniB = optB;
+    int nIntErrors=0;
+    real difference = 0;
+    Na = Ta.n;
+    Nb = Tb.n;  
+    M.resize(nActPb,nActPa);                        /* shape of the projection matrix (for P1-P1 elements) M sparse ndofA x ndofB */
+    M.clear;
+    int[int] candidates(Nb);                    /* initial pair of candidates for intersection */
+    real[int] bleft(Nb);
+    int[int] aleft(Na);                      /* list of candidates interseccting bchosen */
+    real[int] bdone(Nb+1);           /* list of triangles already treated (nb position for external references) */
+    if(iniB == -1 || iniA == -1){
+        for(int i=0; i<Nb; i++){
+            if(ActEb(i)){
+                iniB = i;
+            }else{
+                continue;
+            }
+            real[int,int] Y = [[Pb(0,Tb(iniB,0)),Pb(0,Tb(iniB,1)),Pb(0,Tb(iniB,2)),Pb(0,Tb(iniB,3))],
+                   [Pb(1,Tb(iniB,0)),Pb(1,Tb(iniB,1)),Pb(1,Tb(iniB,2)),Pb(1,Tb(iniB,3))],
+                   [Pb(2,Tb(iniB,0)),Pb(2,Tb(iniB,1)),Pb(2,Tb(iniB,2)),Pb(2,Tb(iniB,3))]];
+            bool intersectA = 0;
+            for(int ii=0; ii<Na; ii++){
+                if(ActEa(ii)){
+                    iniA = ii;
+                }else{
+                    continue;
+                }
+                real[int,int] X = [[Pa(0,Ta(iniA,0)),Pa(0,Ta(iniA,1)),Pa(0,Ta(iniA,2)),Pa(0,Ta(iniA,3))],
+                   [Pa(1,Ta(iniA,0)),Pa(1,Ta(iniA,1)),Pa(1,Ta(iniA,2)),Pa(1,Ta(iniA,3))],
+                   [Pa(2,Ta(iniA,0)),Pa(2,Ta(iniA,1)),Pa(2,Ta(iniA,2)),Pa(2,Ta(iniA,3))]];
+                int[int] n(4);
+                real[int,int] Mlocal(4,4);
+                Mlocal=0;
+                bool noempty = 0;
+                ALGOTetra(X, Y, Mlocal, n, noempty, tol);
+                if(Mlocal.sum>1e-14){
+                    intersectA = 1;
+                    break;
+                }else{
+                    iniA = -1;
+                }
+            }
+            if(intersectA){
+                break;
+            }
+        }
+    }
+    if(iniA == -1 || iniB == -1){
+        cout<<"There is not an intersection"<<endl;
+    }
+    candidates(0) = iniA;
+    bleft(0) = iniB;                   /* list of triangles of Tb left to treat */
+    for(int i=0; i<Nb; i++) bdone(i) = !ActEb(i);
+    bdone(Nb)=1; bdone(iniB)=1;                 /* triangles labeled by 1 will not be added to bleft */
+    int nbleft = 1;
+    int nbdone = 0;
+    int naleft = 0;
+    int nadone = 0;
+    while(nbleft){                             /* iterate until all b are computed */
+        int[int] adone(Na+1);
+        adone = 0;
+        aleft = 0;
+        for(int i=0; i<Na; i++) adone(i) = !ActEa(i);
+        adone(Na) = 1;
+        int bchosen = bleft(nbdone);         /* chose a element of Tb to start with */
+        adone(candidates(nbdone)) = 1;
+        aleft(0) = candidates(nbdone);
+        nbleft--;                              /* delete from bleft the selected element */
+        nbdone++;
+        real[int,int] Y = [[Pb(0,Tb(bchosen,0)),Pb(0,Tb(bchosen,1)),Pb(0,Tb(bchosen,2)),Pb(0,Tb(bchosen,3))],
+                           [Pb(1,Tb(bchosen,0)),Pb(1,Tb(bchosen,1)),Pb(1,Tb(bchosen,2)),Pb(1,Tb(bchosen,3))],
+                           [Pb(2,Tb(bchosen,0)),Pb(2,Tb(bchosen,1)),Pb(2,Tb(bchosen,2)),Pb(2,Tb(bchosen,3))]];
+        real[int,int] V =[[Y(0,1)-Y(0,0), Y(0,2)-Y(0,0), Y(0,3)-Y(0,0)],
+                          [Y(1,1)-Y(1,0), Y(1,2)-Y(1,0), Y(1,3)-Y(1,0)],
+                          [Y(2,1)-Y(2,0), Y(2,2)-Y(2,0), Y(2,3)-Y(2,0)]];
+        real barea = abs(V(0,0)*V(1,1)*V(2,2)+V(1,0)*V(2,1)*V(0,2)+V(0,1)*V(1,2)*V(2,0)
+                        -V(0,0)*V(1,2)*V(2,1)-V(0,1)*V(1,0)*V(2,2)-V(0,2)*V(1,1)*V(2,0))/6.;
+        naleft = 1;
+        nadone = 0;
+        while(naleft){                         /* iterate until all candidates of a are computed */
+            int achosen = aleft(nadone);     /* chose a element of Ta to start with */
+            nadone++;
+            naleft--;            /* delete from aleft the selected element */
+            real[int,int] X = [[Pa(0,Ta(achosen,0)),Pa(0,Ta(achosen,1)),Pa(0,Ta(achosen,2)),Pa(0,Ta(achosen,3))],
+                               [Pa(1,Ta(achosen,0)),Pa(1,Ta(achosen,1)),Pa(1,Ta(achosen,2)),Pa(1,Ta(achosen,3))],
+                               [Pa(2,Ta(achosen,0)),Pa(2,Ta(achosen,1)),Pa(2,Ta(achosen,2)),Pa(2,Ta(achosen,3))]];
+            int[int] n(4);
+            real[int,int] Mlocal(4,4);
+            Mlocal=0;
+            bool noempty = 0;
+            ALGOTetra(X, Y, Mlocal, n, noempty, tol);
+            if(noempty){
+                int[int] indA(4),indB(4);
+                indA = [ActPa(Ta(achosen,0)),ActPa(Ta(achosen,1)),ActPa(Ta(achosen,2)),ActPa(Ta(achosen,3))];
+                indB = [ActPb(Tb(bchosen,0)),ActPb(Tb(bchosen,1)),ActPb(Tb(bchosen,2)),ActPb(Tb(bchosen,3))];
+                for(int i=0; i<4; i++){
+                    for(int j=0; j<4; j++){
+                        if(Mlocal(j,i)) M(indB(i),indA(j)) += Mlocal(j,i);
+                    }
+                }
+                barea -= Mlocal.sum;
+                int[int] neighborsa = Ta(achosen,4:7);
+                for(int i=0; i<4; i++){
+                    if(!adone(neighborsa(i))){
+                        aleft(naleft+nadone) = neighborsa(i);
+                        naleft++;
+                        adone(neighborsa(i)) = 1;
+                    } 
+                }
+                for(int i=0; i<4; i++){
+                    if(n(i)){
+                        if(!bdone(Tb(bchosen,4+i))){
+                            int candb = Tb(bchosen,4+i);
+                            real[int,int] YY = [[Pb(0,Tb(candb,0)),Pb(0,Tb(candb,1)),Pb(0,Tb(candb,2)),Pb(0,Tb(candb,3))],
+                                                [Pb(1,Tb(candb,0)),Pb(1,Tb(candb,1)),Pb(1,Tb(candb,2)),Pb(1,Tb(candb,3))],
+                                                [Pb(2,Tb(candb,0)),Pb(2,Tb(candb,1)),Pb(2,Tb(candb,2)),Pb(2,Tb(candb,3))]];
+                            noempty = 0;
+                            TetraIntersect(X,YY,noempty,tol);
+                            if(noempty){
+                                bleft(nbleft+nbdone) = candb;
+                                candidates(nbleft+nbdone) = achosen;
+                                nbleft++;
+                                bdone(candb) = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if(barea<-1.e-10 || barea>1.e-10){
+            cout<<"Area greater than tetrahedra in bchosen = "<<bchosen<<" by "<< -barea<<endl;
+            nIntErrors++;
+            cout<<"Y("<<bchosen<<")="<<Y<<endl;
+            cout<<"adone = ";
+            for(int ii=0; ii<nadone; ii++) cout<<aleft(ii)<<" ";
+            cout<<endl;
+            cout<<"Difference = "<<barea<<endl;
+        }
+        difference += barea;
+    }
+    /*if(nIntErrors){
+        cout<<"There were "<<nIntErrors<<" elements where the computed integral is different than the element volume."<<endl;
+        cout<<"The difference from the computed elements is: "<<difference<<endl;
+    }*/
+}
+//
+
+ /* SelfALGO Computes the intersection between two submeshes of the same mesh
+         Function returns a proyection matrix M
+         Inputs:
+             real[int,int] Pa: Points of mesh (stored columnwise)
+             int[int] ActPa,ActPb: Active vertices of meshes A and B (numbering for active elements, -1 for inactive vertices)
+             int nActPa,nActPb: Number of active vertices of submeshes A and B.
+             int[int,int] Ta: Tetrahedra of the mesh(stored one in each row as 4 vertices tags and 4 neigbors tags)
+             int[int] ActEa,ActEb: Active tetrahedra of meshes (1 for active and 0 for inactive)
+             int optA, optB: Initial candidates for intersection (value -1 if no intersection is known)
+             real tol: Tolerance for the >= function (a>=0 if a > -tol)
+         Outputs:
+             matrix M: proyection matrix for the obtained intersection
+ */
+macro SelfALGO( Pa, ActPa, ActPb, nActPa, nActPb, Ta, ActEa, ActEb, M)
+{
+    int Na;
+    Na = Ta.n;  
+    M.resize(nActPb,nActPa);    /* shape of the projection matrix (for P1-P1 elements) M sparse ndofA x ndofB */
+    M.clear;
+    for(int i=0; i<Na; i++){
+        if(ActEa(i) && ActEb(i)){
+            /*real[int,int] Y = [[Pa(0,Ta(i,0)),Pa(0,Ta(i,1)),Pa(0,Ta(i,2)),Pa(0,Ta(i,3))],
+                               [Pa(1,Ta(i,0)),Pa(1,Ta(i,1)),Pa(1,Ta(i,2)),Pa(1,Ta(i,3))],
+                               [Pa(2,Ta(i,0)),Pa(2,Ta(i,1)),Pa(2,Ta(i,2)),Pa(2,Ta(i,3))],
+                               [1,1,1,1]];*/
+            real[int,int] X = [[Pa(0,Ta(i,0)),Pa(0,Ta(i,1)),Pa(0,Ta(i,2)),Pa(0,Ta(i,3))],
+                               [Pa(1,Ta(i,0)),Pa(1,Ta(i,1)),Pa(1,Ta(i,2)),Pa(1,Ta(i,3))],
+                               [Pa(2,Ta(i,0)),Pa(2,Ta(i,1)),Pa(2,Ta(i,2)),Pa(2,Ta(i,3))],
+                               [1,1,1,1]];
+            /*real[int,int] Tetra = [[Pa(0,Ta(i,0)),Pa(0,Ta(i,1)),Pa(0,Ta(i,2)),Pa(0,Ta(i,3))],
+                                   [Pa(1,Ta(i,0)),Pa(1,Ta(i,1)),Pa(1,Ta(i,2)),Pa(1,Ta(i,3))],
+                                   [Pa(2,Ta(i,0)),Pa(2,Ta(i,1)),Pa(2,Ta(i,2)),Pa(2,Ta(i,3))]];
+            int[int] indY(0),indX(0);
+            LUdescomp(X, indX);
+            LUdescomp(Y, indY);*/
+            real[int,int] Mlocal(4,4);
+            Mlocal=0;
+            string tipo = "P1P1H1";
+            /*MortarInt3D( Y, X, Tetra, Mlocal, tipo, indY, indX, 1);*/
+            real[int] Coefaux = [1.,1.,1.,1.];
+            IntDomainP1P1H1Simple( X, Coefaux, Coefaux, Mlocal, Mlocal)
+            int[int] indA(4),indB(4);
+            indA = [ActPa(Ta(i,0)),ActPa(Ta(i,1)),ActPa(Ta(i,2)),ActPa(Ta(i,3))];
+            indB = [ActPb(Ta(i,0)),ActPb(Ta(i,1)),ActPb(Ta(i,2)),ActPb(Ta(i,3))];
+            for(int i=0; i<4; i++){
+                for(int j=0; j<4; j++){
+                    if(Mlocal(j,i)) M(indB(i),indA(j)) += Mlocal(j,i);
+                }
+            }
+        }
+    }
+}
+//
+
+ /* GetPointsandTetrahedra extract from a 3D mesh the set of vertices and the tetrahedra 
+         Function returns true if an error did occur and false if not.
+         Inputs:
+             mesh Th:     3D mesh from where to extract the elements
+         Outputs:
+             real[int,int] Vertices: set of vectices of the mesh stored column-wise
+             int[int,int] Tetrahedra: set of indices for each tretrahedron of the mesh (4 for vertices, 4 for neighbors, 1 for region label)
+                                      each neigbor corresponds to te tetrahedron touching the oposite face to each vertice
+ */
+macro GetPointsandTetrahedra( Th, Vertices, Tetrahedra)
+{
+    int nVertices = Th.nv;
+    int nTetrahedra = Th.nt;
+    Vertices.resize(3,nVertices);
+    Tetrahedra.resize(nTetrahedra,9);
+
+    for(int i=0; i<nVertices; i++){
+        Vertices(:,i) = [Th(i).x,Th(i).y,Th(i).z];
+    }
+    for(int i=0; i<nTetrahedra; i++){
+        Tetrahedra(i,0) = Th[i][0];
+        Tetrahedra(i,1) = Th[i][1];
+        Tetrahedra(i,2) = Th[i][2];
+        Tetrahedra(i,3) = Th[i][3];
+        Tetrahedra(i,8) = Th[i].region;
+        for(int j=0; j<4; j++){
+            int jj = j;
+            int adj = Th[i].adj(jj);
+            if(adj < 0){
+                Tetrahedra(i, 4+j) = nTetrahedra;
+            } else{
+                Tetrahedra(i, 4+j) = adj;
+            }
+        }
+    }
+}
+//
